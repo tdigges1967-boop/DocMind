@@ -1,0 +1,294 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@inject RagService RagService
+
+<PageTitle>DocMind</PageTitle>
+
+<div class="docmind-shell">
+    <header class="hero">
+        <div>
+            <p class="eyebrow">RAG Local Proof of Concept with AI and LLMs</p>
+            <h1>DocMind</h1>
+            <p class="lead">Ask questions about your documents. See retrieved sources. Generate cited answers with local LLMs via Ollama.</p>
+        </div>
+        <div class="status-card">
+            @if (_status is null)
+            {
+                <span>Loading status...</span>
+            }
+            else
+            {
+                <div class="status-row">
+                    <span class="status-label">Documents</span>
+                    <strong>@_status.DocumentCount</strong>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Chunks</span>
+                    <strong>@_status.ChunkCount</strong>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Runtime</span>
+                    <strong>@_status.LlmRuntime</strong>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Chat LLM</span>
+                    <strong class="@(_status.ChatModelReady ? "text-success" : "text-warning")">
+                        @(_status.ChatModelReady ? _status.ChatModelDisplayName : "Not installed")
+                    </strong>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Model ID</span>
+                    <strong><code class="model-id">@_status.ChatModel</code></strong>
+                </div>
+                <div class="status-row">
+                    <span class="status-label">Embeddings</span>
+                    <strong>@_status.EmbeddingModelDisplayName</strong>
+                </div>
+                @if (_status.InstalledModels.Count > 0)
+                {
+                    <div class="installed-models">
+                        <span class="status-label">Installed in Ollama</span>
+                        <div class="model-chips">
+                            @foreach (var model in _status.InstalledModels)
+                            {
+                                <span class="model-chip" title="@model">@ModelCatalog.GetDisplayName(model)</span>
+                            }
+                        </div>
+                    </div>
+                }
+                @if (!_status.OllamaAvailable)
+                {
+                    <div class="ollama-install">
+                        <a href="@OllamaDownloadUrl" target="_blank" rel="noopener noreferrer">Download Ollama</a>
+                        <span>then run <code>ollama pull @_status.ChatModel</code></span>
+                    </div>
+                }
+                else if (!_status.ChatModelReady)
+                {
+                    <div class="ollama-install">
+                        <span>Pull the chat model:</span>
+                        <code>ollama pull @_status.ChatModel</code>
+                    </div>
+                }
+            }
+        </div>
+    </header>
+
+    @if (_status is { OllamaAvailable: false })
+    {
+        <section class="ollama-banner">
+            <strong>Retrieval mode.</strong>
+            Install <a href="@OllamaDownloadUrl" target="_blank" rel="noopener noreferrer">Ollama</a> for full AI-generated answers with citations.
+        </section>
+    }
+    else if (_status is { OllamaAvailable: true, ChatModelReady: false })
+    {
+        <section class="ollama-banner">
+            <strong>Ollama is running, but the chat model is missing.</strong>
+            Run <code>ollama pull @_status.ChatModel</code> in a terminal, then refresh this page.
+        </section>
+    }
+
+    <section class="sample-questions">
+        <span>Try asking:</span>
+        @foreach (var sample in SampleQuestions)
+        {
+            <button class="chip" @onclick="() => AskSampleAsync(sample)" disabled="@_isBusy">@sample</button>
+        }
+    </section>
+
+    <div class="workspace">
+        <section class="chat-panel">
+            <div class="panel-header">
+                <h2>Chat</h2>
+                <InputFile OnChange="UploadDocumentAsync" accept=".md,.txt" class="upload-input" id="fileUpload" disabled="@_isBusy" />
+                <label class="btn btn-secondary btn-sm" for="fileUpload">Upload .md / .txt</label>
+            </div>
+
+            <div class="messages">
+                @if (_messages.Count == 0)
+                {
+                    <div class="empty-state">
+                        <h3>Your documents, your answers</h3>
+                        <p>DocMind retrieves relevant passages first, then generates an answer with citations when Ollama is available.</p>
+                    </div>
+                }
+
+                @foreach (var message in _messages)
+                {
+                    <article class="message @message.Role">
+                        <div class="message-meta">@message.Role</div>
+                        <div class="message-body">@((MarkupString)FormatMarkdown(message.Content))</div>
+                    </article>
+                }
+
+                @if (_isBusy)
+                {
+                    <div class="typing-indicator">Searching documents...</div>
+                }
+            </div>
+
+            <div class="composer">
+                <textarea @bind="_question" @bind:event="oninput" placeholder="Ask a question about the indexed documents..." rows="3"></textarea>
+                <button class="btn btn-primary" @onclick="AskAsync" disabled="@(_isBusy || string.IsNullOrWhiteSpace(_question))">
+                    Ask
+                </button>
+            </div>
+        </section>
+
+        <aside class="sources-panel">
+            <div class="panel-header">
+                <h2>Retrieved sources</h2>
+            </div>
+
+            @if (_latestSources.Count == 0)
+            {
+                <p class="source-empty">Matched passages will appear here after you ask a question.</p>
+            }
+            else
+            {
+                @foreach (var source in _latestSources)
+                {
+                    <article class="source-card">
+                        <div class="source-header">
+                            <span class="source-badge">[@source.Number]</span>
+                            <strong>@source.SourceFile</strong>
+                            <span class="score">@source.Score.ToString("0.000")</span>
+                        </div>
+                        <p>@source.Text</p>
+                    </article>
+                }
+            }
+        </aside>
+    </div>
+</div>
+
+@code {
+    private const string OllamaDownloadUrl = "https://ollama.com/download";
+
+    private readonly List<ChatMessage> _messages = [];
+    private readonly List<RetrievedSource> _latestSources = [];
+    private readonly string[] SampleQuestions =
+    [
+        "What is RAG and why does it matter?",
+        "How does DocMind work without Ollama?",
+        "What are the key features of ASP.NET Core?",
+        "How would Semantic Kernel fit into this project?"
+    ];
+
+    private AppStatus? _status;
+    private string _question = string.Empty;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _status = await RagService.GetStatusAsync();
+    }
+
+    private async Task AskAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_question) || _isBusy)
+        {
+            return;
+        }
+
+        var question = _question.Trim();
+        _question = string.Empty;
+        _messages.Add(new ChatMessage("you", question, DateTime.Now));
+        await ExecuteQuestionAsync(question);
+    }
+
+    private async Task AskSampleAsync(string question)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        _messages.Add(new ChatMessage("you", question, DateTime.Now));
+        await ExecuteQuestionAsync(question);
+    }
+
+    private async Task ExecuteQuestionAsync(string question)
+    {
+        _isBusy = true;
+        try
+        {
+            var result = await RagService.AskAsync(question);
+            _latestSources.Clear();
+            _latestSources.AddRange(result.Sources);
+
+            var prefix = result.UsedAiModel
+                ? $"**AI answer** · {result.ChatModelDisplayName} via {result.LlmRuntime} (`{result.ChatModel}`)"
+                : result.Mode switch
+                {
+                    "retrieval-only" => "**Retrieval mode** · built-in search (no LLM)",
+                    "chat-failed" => $"**Chat unavailable** · {_status?.ChatModelDisplayName ?? "LLM"}",
+                    _ => "**DocMind**"
+                };
+
+            _messages.Add(new ChatMessage("assistant", $"{prefix}\n\n{result.Answer}", DateTime.Now));
+            _status = await RagService.GetStatusAsync();
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private async Task UploadDocumentAsync(InputFileChangeEventArgs args)
+    {
+        var file = args.File;
+        if (file is null || _isBusy)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(maxAllowedSize: 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            var content = await reader.ReadToEndAsync();
+            await RagService.IndexUploadedFileAsync(file.Name, content);
+            _status = await RagService.GetStatusAsync();
+            _messages.Add(new ChatMessage("assistant", $"Indexed `{file.Name}` successfully. Ask a question about it.", DateTime.Now));
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private static string FormatMarkdown(string content)
+    {
+        var escaped = System.Net.WebUtility.HtmlEncode(content);
+        escaped = escaped.Replace("\n", "<br />", StringComparison.Ordinal);
+        escaped = System.Text.RegularExpressions.Regex.Replace(
+            escaped,
+            @"\[([^\]]+)\]\(([^)]+)\)",
+            "<a href=\"$2\" target=\"_blank\" rel=\"noopener noreferrer\">$1</a>");
+
+        escaped = System.Text.RegularExpressions.Regex.Replace(
+            escaped,
+            @"\*\*(.+?)\*\*",
+            "<strong>$1</strong>");
+
+        escaped = System.Text.RegularExpressions.Regex.Replace(
+            escaped,
+            @"\[(\d+)\]",
+            "<span class='citation'>[$1]</span>");
+
+        escaped = System.Text.RegularExpressions.Regex.Replace(
+            escaped,
+            "`(.+?)`",
+            "<code>$1</code>");
+
+        escaped = System.Text.RegularExpressions.Regex.Replace(
+            escaped,
+            "_(.+?)_",
+            "<em>$1</em>");
+
+        return escaped;
+    }
+}

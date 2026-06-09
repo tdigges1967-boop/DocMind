@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DocMind.Web/DocMind.Web.csproj" />
+  </Folder>
+</Solution>
