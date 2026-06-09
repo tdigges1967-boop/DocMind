@@ -24,7 +24,7 @@ That makes it easy to clone, run locally, and walk through in an interview.
 ### Run
 
 ```bash
-git clone https://github.com/your-user/DocMind.git
+git clone https://github.com/tdigges1967-boop/DocMind.git
 cd DocMind
 dotnet run --project src/DocMind.Web
 ```
